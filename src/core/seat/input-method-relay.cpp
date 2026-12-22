@@ -116,6 +116,11 @@ wf::input_method_relay::input_method_relay()
         on_new_popup_surface.disconnect();
         input_method  = nullptr;
         keyboard_grab = nullptr;
+        if (auto input = find_focused_text_input_v3())
+        {
+            // The IM may have disconnected with a client commit still pending.
+            wlr_text_input_v3_send_done(input);
+        }
     });
 
     on_grab_keyboard.set_callback([&] (void *data)
@@ -160,6 +165,13 @@ wf::input_method_relay::input_method_relay()
 
 void wf::input_method_relay::send_im_state(wlr_text_input_v3 *input)
 {
+    if (!input_method)
+    {
+        // Chromium waits for a matching done serial before sending further cursor updates.
+        wlr_text_input_v3_send_done(input);
+        return;
+    }
+
     wlr_input_method_v2_send_surrounding_text(
         input_method,
         input->current.surrounding.text,
@@ -183,10 +195,14 @@ void wf::input_method_relay::send_im_done()
 
 void wf::input_method_relay::activate_im()
 {
-    if (input_method && find_focused_text_input_v3())
+    if (auto input = find_focused_text_input_v3())
     {
-        wlr_input_method_v2_send_activate(input_method);
-        send_im_state(active_text_input);
+        if (input_method)
+        {
+            wlr_input_method_v2_send_activate(input_method);
+        }
+
+        send_im_state(input);
     }
 }
 
@@ -345,10 +361,7 @@ wf::text_input::text_input(wf::input_method_relay *rel, wlr_text_input_v3 *in) :
             return;
         }
 
-        if (relay->input_method)
-        {
-            relay->send_im_state(input);
-        }
+        relay->send_im_state(input);
 
         wf::text_input_commit_signal sigdata;
         sigdata.cursor_rect = input->current.cursor_rectangle;
